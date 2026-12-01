@@ -2,10 +2,10 @@
   "meta": {
     "schema_version": "1.0",
     "generator": "pacbio_rawdata_qc.py",
-    "generator_commit": "1087b2d",
-    "generated_at": "2026-12-01T21:33:52+09:00",
-    "revision": 1,
-    "revision_note": null,
+    "generator_commit": "4ce8ac1",
+    "generated_at": "2026-12-02T07:37:37+09:00",
+    "revision": 2,
+    "revision_note": "run.run_description → run.description (schema 1.0 필드명 정정)",
     "spec_reference": "PacBio 103-604-700 Rev 01 (Revio v13.3), 15-20 kb row",
     "genome_size_gb": 2.7,
     "coverage_thresholds": {
@@ -83,7 +83,7 @@
   "run": {
     "run_id": "r84285_20260326_071034",
     "run_name": "Run 03.26.2026 15:27",
-    "run_description": "Astrocyte H2O2 project batch1",
+    "description": "Astrocyte H2O2 project batch1",
     "instrument_serial": "84285",
     "started_at": "2026-03-26T07:16:03.6456106Z",
     "instrument_software_version": "13.3.0.253824",
