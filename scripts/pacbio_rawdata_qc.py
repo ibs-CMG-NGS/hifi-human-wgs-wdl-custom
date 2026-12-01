@@ -1480,7 +1480,10 @@ def build_qc_summary(run_id, run_metrics, args, commit, generated_at, html_name)
         "run": {
             "run_id": run_id,
             "run_name": meta0["run_name"],
-            "run_description": meta0["run_description"],
+            # 키 이름은 `description` 이다. 내부 dict 키(`run_description`)를
+            # 그대로 쓰면 schema 1.0 과 어긋난다 — 첫 납품이 이것 하나로
+            # 7개 전부 반려됐다.
+            "description": meta0["run_description"],
             "instrument_serial": meta0["instrument_serial"],
             "started_at": meta0["started_at"],
             "instrument_software_version": meta0["instrument_software_version"],
