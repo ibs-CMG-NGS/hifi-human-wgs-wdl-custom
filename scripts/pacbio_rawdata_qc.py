@@ -299,6 +299,7 @@ def read_instrument_reports(stats_dir, movie_name):
         "control_read_length_mean_kb": None,
         "control_concordance_pct": None,
         "control_concordance_mode_pct": None,
+        "p0_pct_instrument": None,
         "p1_pct_instrument": None,
         "p2_pct_instrument": None,
     }
@@ -334,11 +335,64 @@ def read_instrument_reports(stats_dir, movie_name):
                 if None not in (p0, p1, p2):
                     total = p0 + p1 + p2
                     if total > 0:
+                        out["p0_pct_instrument"] = p0 / total * 100
                         out["p1_pct_instrument"] = p1 / total * 100
                         out["p2_pct_instrument"] = p2 / total * 100
     except Exception as e:
         print(f"  [WARN] {zip_path} 를 읽을 수 없다: {e}", file=sys.stderr)
 
+    return out
+
+
+def read_lima_counts(stats_dir, movie_name):
+    """`hifi_reads.lima_counts.txt` 에서 barcode 할당 비율을 읽는다.
+
+    ``barcoded_pct`` = barcode 가 붙은 HiFi read / 전체 HiFi read.
+    `Not Barcoded` 행(IdxFirst = -1)이 미할당이다.
+
+    **cell 과 sample 의 범위 차이.** `ccs_report.json` 은 **cell 전체**(barcode
+    미할당 포함) 값이다. 지금은 cell 당 barcode 가 1개라 리포트의 샘플 수치가
+    사실상 cell 수치와 같고, 그 차이가 바로 이 미할당 몫이다 (2026-11 run 기준
+    0.14%). multiplex run 이 시작되면 샘플별 염기 수를 barcode 단위로 따로
+    세야 한다 — 그때는 이 함수로 비율만 보는 것으로 부족하다.
+    """
+    out = {"barcoded_pct": None, "barcoded_reads": None, "unbarcoded_reads": None}
+    path = os.path.join(stats_dir, f"{movie_name}.hifi_reads.lima_counts.txt")
+    if not os.path.exists(path):
+        return out
+    barcoded = 0
+    unbarcoded = 0
+    try:
+        with open(path) as f:
+            header = f.readline().rstrip("\n").split("\t")
+            try:
+                i_first = header.index("IdxFirst")
+                i_counts = header.index("Counts")
+            except ValueError:
+                print(f"  [WARN] {path}: 예상한 열이 없다 ({header})", file=sys.stderr)
+                return out
+            for line in f:
+                cols = line.rstrip("\n").split("\t")
+                if len(cols) <= max(i_first, i_counts):
+                    continue
+                try:
+                    count = int(cols[i_counts])
+                    idx = int(cols[i_first])
+                except ValueError:
+                    continue
+                if idx < 0:
+                    unbarcoded += count
+                else:
+                    barcoded += count
+    except OSError as e:
+        print(f"  [WARN] {path} 를 읽을 수 없다: {e}", file=sys.stderr)
+        return out
+
+    total = barcoded + unbarcoded
+    out["barcoded_reads"] = barcoded
+    out["unbarcoded_reads"] = unbarcoded
+    if total > 0:
+        out["barcoded_pct"] = barcoded / total * 100
     return out
 
 
@@ -436,6 +490,163 @@ def read_well_metadata(well_dir, movie_name):
     return out
 
 
+def read_run_and_cell_metadata(well_dir, movie_name):
+    """`metadata.xml` · `.sts.xml` 에서 run·cell 수준 값을 읽는다.
+
+    LIMS 요청(2026-12-01, schema 1.0)이 요구하는 필드다. HTML 리포트는 이
+    값들을 쓰지 않지만, **같은 실행에서** JSON 을 함께 내보내므로 여기서 읽는다.
+
+    없는 값은 **키를 빼지 않고 None 으로 둔다** — 요청서 §2: 키가 없으면 LIMS 는
+    "생성기가 이 필드를 모른다", None 이면 "값이 없다" 로 구분한다.
+
+    일부러 읽지 않는 것
+        ``Run@Status``        7 run 전부 `"Running"` 이다. metadata.xml 이 run
+                              시작 시점에 쓰이고 갱신되지 않는다. 보내면 LIMS 가
+                              "아직 돌고 있다" 로 읽으므로 schema 1.0 에서 삭제했다.
+        run 종료 시각         기록이 없다. `.transferdone` mtime 은 **전송** 완료
+                              시각이고 run 종료가 아니다. LIMS 가
+                              ``started_at + movie_length_min`` 으로 추정한다.
+        adaptive loading      metadata 에는 플레이트의 지원 여부
+                              (``SupportsDynamicLoading``)만 있고 적용값이 없다.
+                              LIMS Run Designer 의 설계값이다.
+    """
+    out = {
+        # run 수준
+        "run_name": None,
+        "run_description": None,
+        "instrument_serial": None,
+        "started_at": None,
+        "instrument_software_version": None,
+        "smrtlink_version": None,
+        "chemistry": None,
+        "chemistry_version": None,
+        "sequencing_plate_lot": None,
+        "zmw_total": None,
+        "zmw_failed_snr": None,
+        "zmw_failed_dme": None,
+        "run_lims_import": None,
+        # cell 수준
+        "cell_lot": None,
+        "cell_serial": None,
+        "cell_expiration_date": None,
+        "sequencing_plate_expiration_date": None,
+        "sequencing_plate_active_hours": None,
+        "sequencing_plate_active_hours_limit": None,
+        "movie_time_grade": None,
+        "movie_length_min": None,
+        "on_plate_loading_pm": None,
+        "control_template_kb": None,
+        # sample 수준
+        "bio_sample_name": None,
+        "sample_lims_import": None,
+    }
+
+    xml_path = os.path.join(well_dir, "metadata", f"{movie_name}.metadata.xml")
+    if os.path.exists(xml_path):
+        try:
+            root = ET.parse(xml_path).getroot()
+        except ET.ParseError as e:
+            print(f"  [WARN] {xml_path}: {e}", file=sys.stderr)
+            root = None
+        if root is not None:
+            def attr(tag, key):
+                for el in root.iter():
+                    if el.tag.rsplit("}", 1)[-1] == tag and key in el.attrib:
+                        return el.attrib[key] or None
+                return None
+
+            def text(tag):
+                for el in root.iter():
+                    if el.tag.rsplit("}", 1)[-1] == tag and (el.text or "").strip():
+                        return el.text.strip()
+                return None
+
+            versions = {}
+            for el in root.iter():
+                if el.tag.rsplit("}", 1)[-1] == "VersionInfo":
+                    name = el.attrib.get("Name")
+                    if name:
+                        versions[name] = el.attrib.get("Version") or None
+
+            out["run_name"] = attr("Run", "Name")
+            out["run_description"] = attr("Run", "Description")
+            out["instrument_serial"] = attr("CollectionMetadata", "InstrumentId")
+            out["started_at"] = attr("Run", "WhenStarted")
+            out["instrument_software_version"] = versions.get("ics")
+            out["smrtlink_version"] = versions.get("smrtlink")
+            out["chemistry"] = attr("BindingKit", "Name")
+            out["chemistry_version"] = versions.get("chemistry")
+            out["sequencing_plate_lot"] = attr("SequencingKitPlate", "LotNumber")
+            out["cell_lot"] = attr("CellPac", "LotNumber")
+            out["cell_serial"] = attr("CellPac", "Barcode") or attr("CellPac", "LabelNumber")
+            out["cell_expiration_date"] = attr("CellPac", "ExpirationDate")
+            out["sequencing_plate_expiration_date"] = attr(
+                "SequencingKitPlate", "ExpirationDate"
+            )
+            out["movie_time_grade"] = attr("CellPac", "MovieTimeGrade")
+            out["bio_sample_name"] = attr("BioSample", "Name")
+
+            out["sequencing_plate_active_hours"] = _as_number(
+                attr("SequencingKitPlate", "ActiveHours")
+            )
+            out["sequencing_plate_active_hours_limit"] = _as_number(
+                attr("SequencingKitPlate", "ActiveHoursLimit")
+            )
+            out["on_plate_loading_pm"] = _as_number(text("OnPlateLoadingConcentration"))
+
+            # control 템플릿 길이. 설명문에서 "11 kb" 를 읽는다 — 전용 필드가 없다.
+            # LIMS 는 control_rl_mean_kb / control_template_kb 로 pass 수를 계산해
+            # 단위 오류(subread 길이를 polymerase read 로 착각)를 검출한다.
+            desc = attr("ControlKit", "Description") or ""
+            m = re.search(r"(\d+(?:\.\d+)?)\s*kb", desc, re.IGNORECASE)
+            if m:
+                out["control_template_kb"] = float(m.group(1))
+
+            # LIMS_IMPORT. 플레이스홀더면 값이 없는 것으로 본다.
+            for el in root.iter():
+                if el.tag.rsplit("}", 1)[-1] != "DataEntities":
+                    continue
+                if (el.attrib.get("Name") or "").strip() != "LIMS_IMPORT":
+                    continue
+                value = (el.attrib.get("SimpleValue") or "").strip()
+                if value and value != "DefaultUserDefinedFieldLIMS":
+                    out["run_lims_import"] = value
+                    out["sample_lims_import"] = value
+                break
+
+    sts_path = os.path.join(well_dir, "metadata", f"{movie_name}.sts.xml")
+    if os.path.exists(sts_path):
+        try:
+            sts = ET.parse(sts_path).getroot()
+        except ET.ParseError as e:
+            print(f"  [WARN] {sts_path}: {e}", file=sys.stderr)
+            sts = None
+        if sts is not None:
+            want = {
+                "MovieLength": "movie_length_min",
+                "NumSequencingZmws": "zmw_total",
+                "NumFailedSnrFilterZmws": "zmw_failed_snr",
+                "NumFailedDmeZmws": "zmw_failed_dme",
+            }
+            for el in sts:
+                tag = el.tag.rsplit("}", 1)[-1]
+                if tag in want and (el.text or "").strip():
+                    out[want[tag]] = _as_number(el.text.strip())
+
+    return out
+
+
+def _as_number(raw):
+    """숫자 문자열 → int/float. 숫자가 아니면 None (단위 붙은 값을 거절한다)."""
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return int(value) if value.is_integer() else value
+
+
 def collect_well_metrics(run_dir, well, sample_override=None, genome_size_gb=0.0):
     """Collect all QC metrics for one well.
 
@@ -512,6 +723,16 @@ def collect_well_metrics(run_dir, well, sample_override=None, genome_size_gb=0.0
     else:
         metrics["p1_source"] = "ccs_proxy"
     metrics["p2_pct"] = inst["p2_pct_instrument"]
+    metrics["p0_pct"] = inst["p0_pct_instrument"]
+
+    # cell 전체 HiFi yield 와 barcode 할당 비율 (LIMS schema 1.0, cells[]).
+    # ccs_report 는 이미 cell 범위이므로 total 은 같은 값을 쓴다 — cell 당
+    # barcode 가 1개인 지금은 이것이 맞다. read_lima_counts 주석 참고.
+    lima = read_lima_counts(stats_dir, movie_name)
+    metrics["hifi_yield_total_gb"] = metrics.get("hifi_yield_gb")
+    metrics["barcoded_pct"] = lima["barcoded_pct"]
+    metrics["barcoded_reads"] = lima["barcoded_reads"]
+    metrics["unbarcoded_reads"] = lima["unbarcoded_reads"]
 
     if inst["control_read_length_mean_kb"] is None:
         print(f"    [INFO] {well}: {movie_name}.reports.zip 에서 control 지표를 "
@@ -547,6 +768,11 @@ def collect_well_metrics(run_dir, well, sample_override=None, genome_size_gb=0.0
         for k in status_keys
     }
     metrics["overall"] = overall_status(list(metrics["statuses"].values()))
+
+    # run·cell 수준 metadata. HTML 은 쓰지 않지만 같은 실행의 JSON 이 쓴다
+    # (LIMS 요청 2026-12-01, schema 1.0). 값을 다시 계산하지 않으려면 여기서
+    # 함께 읽어야 한다 — HTML 과 JSON 이 같은 메모리를 공유한다.
+    metrics["run_cell_meta"] = read_run_and_cell_metadata(well_dir, movie_name)
 
     return metrics
 
@@ -1104,6 +1330,296 @@ def build_html(all_metrics, run_dirs, movie_time, genome_size_gb):
 </html>"""
 
 
+# ─── JSON summary (LIMS, schema 1.0) ─────────────────────────────────────────
+#
+# LIMS 요청 2026-12-01 (`ngs-sample-qc-lims` PR #9) / 답신 같은 날 schema 1.0 확정.
+#
+# **왜 HTML 과 같은 실행에서 내보내는가.** LIMS 는 11-27 개정까지 HTML 표를
+# 파싱해서 값을 가져왔고, 표 앞에 샘플명 대조표가 하나 늘어난 것만으로 import
+# 가 빈 행을 만들었다. 사람이 보는 문서와 기계가 읽는 데이터를 분리하되, 숫자를
+# **다시 계산하지 않는다** — 같은 `all_metrics` 를 두 형식으로 내보내므로 두
+# 산출물의 수치가 어긋날 수 없다 (요청서 §5-2 HTML 대조가 구조적으로 보장된다).
+#
+# schema 1.0 에서 **일부러 뺀** 필드
+#   run.status         7 run 전부 `"Running"`. metadata.xml 이 run 시작 시점에
+#                      쓰이고 갱신되지 않는다.
+#   run.completed_at   기록이 없다. LIMS 가 started_at + movie_length_min 으로
+#                      추정하고 화면에 "추정" 으로 표시한다.
+#   cells.adaptive_loading
+#                      metadata 에는 플레이트의 지원 여부만 있고 적용값이 없다.
+#                      LIMS Run Designer 의 설계값이다.
+
+SCHEMA_VERSION = "1.0"
+GENERATOR_NAME = "pacbio_rawdata_qc.py"
+
+# JSON 의 판정 어휘. HTML 은 "WARNING" 을 그대로 쓰지만 "N/A" 를 쓴다 —
+# 요청서 §2 는 판정 없음을 "NA" 로 요구한다.
+_STATUS_JSON = {"PASS": "PASS", "WARNING": "WARNING", "FAIL": "FAIL", "N/A": "NA"}
+
+# THRESHOLDS 의 내부 키 → LIMS 필드명. 여기에 없는 지표는 판정이 없다.
+_METRIC_TO_JSON = {
+    "hifi_yield_gb": "hifi_yield_gb",
+    "est_coverage_x": "coverage_x",
+    "hifi_read_length_mean_kb": "read_length_mean_kb",
+    "hifi_read_quality_median": "read_quality_median_qv",
+    "q30_base_pct": "q30_pct",
+    "missing_adapter_pct": "missing_adapter_pct",
+    "p1_pct": "zmw_p1_pct",
+    "control_read_count": "control_reads",
+    "control_read_length_mean_kb": "control_rl_mean_kb",
+    "control_concordance_pct": "control_concordance_mean_pct",
+}
+
+# `BioSample Name` 이 장비·SMRT Link 가 자동으로 붙인 자리값인 경우.
+# 7 run 실측: 20260113·20260219 의 9웰이 `BioSample19`~`BioSample27` 이다.
+# LIMS 가 이 값으로 대조하면 안 되므로 표시해서 보낸다.
+_BIOSAMPLE_PLACEHOLDER_RE = re.compile(r"^BioSample\d+$", re.IGNORECASE)
+
+
+def _round(value, decimals):
+    """None 을 보존하는 round. JSON number 로만 내보낸다 (단위 문자열 금지).
+
+    **HTML 이 표시하는 지표는 HTML 과 같은 소수 자리를 쓴다.** LIMS 2단계가
+    HTML 을 대조 기준으로 삼고 불일치를 반려로 처리하므로, 자리수가 다르면
+    값이 같아도 반올림 경계에서 깨진다 (P1 77.55 → HTML 77.6).
+    HTML 에 없는 필드(zmw_p0_pct 등)만 더 정밀하게 둔다.
+    """
+    if value is None:
+        return None
+    out = round(float(value), decimals)
+    return int(out) if decimals == 0 else out
+
+
+def _status(metrics, key):
+    return _STATUS_JSON.get(metrics["statuses"].get(key, "N/A"), "NA")
+
+
+def build_thresholds_block():
+    """이번 판정에 **실제로 쓴** 기준을 LIMS 형식으로 낸다.
+
+    `--coverage-thresholds none` 으로 꺼진 지표는 THRESHOLDS 에서 빠지므로
+    여기에도 나오지 않는다. LIMS 는 이 블록으로 판정을 재계산해 대조한다
+    (요청서 §5-3), 그래서 **런타임의 THRESHOLDS 를 그대로 읽는다** — 상수를
+    다시 적지 않는다.
+    """
+    out = {}
+    for key, json_key in _METRIC_TO_JSON.items():
+        spec = THRESHOLDS.get(key)
+        if spec is None:
+            continue
+        direction = spec["direction"]
+        entry = {"source": "doc" if spec["source"] == PACBIO else "internal"}
+        if direction == "range":
+            entry["direction"] = "range"
+            entry["pass"] = [spec["pass_min"], spec["pass_max"]]
+            entry["warning"] = [spec["warn_min"], spec["warn_max"]]
+        elif direction.startswith("higher"):
+            entry["direction"] = "higher"
+            entry["pass"] = spec["pass_min"]
+            if "warn_min" in spec:
+                entry["warning"] = spec["warn_min"]
+        else:
+            entry["direction"] = "lower"
+            entry["pass"] = spec["pass_max"]
+            if "warn_max" in spec:
+                entry["warning"] = spec["warn_max"]
+        out[json_key] = entry
+    return out
+
+
+def generator_commit():
+    """생성 시점의 git 커밋. 작업 트리가 깨끗하지 않으면 `-dirty` 를 붙인다."""
+    import subprocess
+
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        head = subprocess.run(
+            ["git", "-C", repo, "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout.strip()
+    except (subprocess.SubprocessError, OSError):
+        return None
+    try:
+        dirty = subprocess.run(
+            ["git", "-C", repo, "status", "--porcelain"],
+            capture_output=True, text=True, timeout=20, check=True,
+        ).stdout.strip()
+    except (subprocess.SubprocessError, OSError):
+        return head
+    return f"{head}-dirty" if dirty else head
+
+
+def build_qc_summary(run_id, run_metrics, args, commit, generated_at, html_name):
+    """한 run 의 LIMS JSON 을 만든다. `run_metrics` 는 그 run 의 웰 목록이다."""
+    first = run_metrics[0]
+    meta0 = first["run_cell_meta"]
+
+    cov = THRESHOLDS.get("est_coverage_x")
+    summary = {
+        "meta": {
+            "schema_version": SCHEMA_VERSION,
+            "generator": GENERATOR_NAME,
+            "generator_commit": commit,
+            "generated_at": generated_at,
+            "revision": args.revision,
+            "revision_note": args.revision_note,
+            "spec_reference": (
+                "PacBio 103-604-700 Rev 01 (Revio v13.3), 15-20 kb row"
+            ),
+            "genome_size_gb": args.genome_size,
+            "coverage_thresholds": (
+                None if cov is None
+                else {"pass": cov["pass_min"], "warning": cov["warn_min"]}
+            ),
+            "thresholds": build_thresholds_block(),
+            "html_report": html_name,
+        },
+        "run": {
+            "run_id": run_id,
+            "run_name": meta0["run_name"],
+            "run_description": meta0["run_description"],
+            "instrument_serial": meta0["instrument_serial"],
+            "started_at": meta0["started_at"],
+            "instrument_software_version": meta0["instrument_software_version"],
+            "smrtlink_version": meta0["smrtlink_version"],
+            "chemistry": meta0["chemistry"],
+            "chemistry_version": meta0["chemistry_version"],
+            "sequencing_plate_lot": meta0["sequencing_plate_lot"],
+            "zmw_total": meta0["zmw_total"],
+            "zmw_failed_snr": meta0["zmw_failed_snr"],
+            "zmw_failed_dme": meta0["zmw_failed_dme"],
+            "lims_import": meta0["run_lims_import"],
+        },
+        "cells": [],
+        "samples": [],
+    }
+
+    # cells[] — well 당 한 번. P1·Control 은 cell 단위 값이다.
+    for well in sorted({m["well"] for m in run_metrics}):
+        wm = [m for m in run_metrics if m["well"] == well]
+        m = wm[0]
+        cm = m["run_cell_meta"]
+        insert_bp = m.get("declared_insert_bp")
+        summary["cells"].append({
+            "well": well,
+            "movie_name": m["movie"],
+            "cell_lot": cm["cell_lot"],
+            "cell_serial": cm["cell_serial"],
+            "cell_expiration_date": cm["cell_expiration_date"],
+            "sequencing_plate_expiration_date":
+                cm["sequencing_plate_expiration_date"],
+            "sequencing_plate_active_hours":
+                _round(cm["sequencing_plate_active_hours"], 3),
+            "sequencing_plate_active_hours_limit":
+                cm["sequencing_plate_active_hours_limit"],
+            "movie_time_grade": cm["movie_time_grade"],
+            # **실측에서 유도한다.** `--movie-time` 은 리포트 설명문용 인자이고
+            # run 전체에 하나뿐이라, 24 hr run 과 30 hr run 을 합친 리포트에서는
+            # 한쪽이 틀린다 (20260108 은 실제 1440 min = 24 hr 인데 리포트는
+            # 30 hr 로 선언했다). cell 마다 `.sts.xml` 의 MovieLength 가 있으므로
+            # 그것을 쓰고, 없을 때만 인자로 돌아간다.
+            "movie_time_hr": (
+                args.movie_time if cm["movie_length_min"] is None
+                else int(round(cm["movie_length_min"] / 60))
+            ),
+            "movie_length_min": _round(cm["movie_length_min"], 2),
+            "on_plate_loading_pm": cm["on_plate_loading_pm"],
+            "declared_insert_kb": (
+                None if insert_bp is None else _round(insert_bp / 1e3, 1)
+            ),
+            "control_template_kb": cm["control_template_kb"],
+            "zmw_p0_pct": _round(m.get("p0_pct"), 2),
+            "zmw_p1_pct": _round(m.get("p1_pct"), 1),
+            "zmw_p2_pct": _round(m.get("p2_pct"), 2),
+            "zmw_p1_status": _status(m, "p1_pct"),
+            "control_reads": m.get("control_read_count"),
+            "control_reads_status": _status(m, "control_read_count"),
+            "control_rl_mean_kb": _round(m.get("control_read_length_mean_kb"), 1),
+            "control_rl_status": _status(m, "control_read_length_mean_kb"),
+            "control_concordance_mean_pct":
+                _round(m.get("control_concordance_pct"), 1),
+            "control_concordance_mode_pct":
+                _round(m.get("control_concordance_mode_pct"), 1),
+            "control_concordance_status": _status(m, "control_concordance_pct"),
+            # cell 전체(barcode 미할당 포함). 지금은 cell 당 barcode 1개라
+            # samples 합과 barcoded_pct 만큼 차이난다.
+            # samples[].hifi_yield_gb 와 **같은 소수 자리**로 낸다. 자리가
+            # 다르면 LIMS 3단계의 Σsamples ≤ total 검사가 반올림만으로
+            # 깨진다 (97.7 > 97.66).
+            "hifi_yield_total_gb": _round(m.get("hifi_yield_total_gb"), 1),
+            "barcoded_pct": _round(m.get("barcoded_pct"), 2),
+        })
+
+    # samples[] — 키는 well + barcode. 같은 well 이 여러 번 나올 수 있다.
+    for m in run_metrics:
+        cm = m["run_cell_meta"]
+        bio = cm["bio_sample_name"]
+        override = m.get("name_override")
+        summary["samples"].append({
+            "well": m["well"],
+            "barcode": m["barcode"],
+            "sample_name": m["sample"],
+            "sample_name_metadata": m.get("well_sample_name"),
+            "sample_name_source": (
+                "override" if m.get("name_source") == "sample-map" else "metadata"
+            ),
+            "sample_name_diff": (
+                None if not override
+                else ("different_sample" if m.get("name_conflict") else "notation")
+            ),
+            "bio_sample_name": bio,
+            # 장비·SMRT Link 가 자동으로 붙인 자리값이면 대조에 쓸 수 없다.
+            "bio_sample_name_is_placeholder": (
+                None if bio is None
+                else bool(_BIOSAMPLE_PLACEHOLDER_RE.match(bio))
+            ),
+            "lims_import": cm["sample_lims_import"],
+            "overall_status": _STATUS_JSON.get(m["overall"], "NA"),
+            "hifi_reads_m": _round(m["hifi_reads"] / 1e6, 2),
+            "hifi_yield_gb": _round(m["hifi_yield_gb"], 1),
+            "hifi_yield_status": _status(m, "hifi_yield_gb"),
+            "coverage_x": _round(m.get("est_coverage_x"), 1),
+            "coverage_status": _status(m, "est_coverage_x"),
+            "read_length_mean_kb": _round(m.get("hifi_read_length_mean_kb"), 1),
+            "read_length_status": _status(m, "hifi_read_length_mean_kb"),
+            "read_length_n50_kb": _round(m.get("hifi_read_length_n50_kb"), 1),
+            "rl_insert_pct": _round(m.get("rl_insert_pct"), 1),
+            "read_quality_median_qv": m.get("hifi_read_quality_median"),
+            "read_quality_status": _status(m, "hifi_read_quality_median"),
+            "q30_pct": _round(m.get("q30_base_pct"), 1),
+            "q30_status": _status(m, "q30_base_pct"),
+            "missing_adapter_pct": _round(m.get("missing_adapter_pct"), 1),
+            "missing_adapter_status": _status(m, "missing_adapter_pct"),
+            "mean_passes": _round(m.get("mean_passes"), 1),
+        })
+
+    return summary
+
+
+def write_qc_summaries(all_metrics, out_dir, args, html_path):
+    """run 하나당 JSON 하나. 리포트 HTML 이 여러 run 을 합쳐도 나눈다."""
+    os.makedirs(out_dir, exist_ok=True)
+    commit = generator_commit()
+    generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    html_name = os.path.basename(html_path)
+
+    by_run = {}
+    for m in all_metrics:
+        by_run.setdefault(m["run"], []).append(m)
+
+    written = []
+    for run_id in sorted(by_run):
+        summary = build_qc_summary(
+            run_id, by_run[run_id], args, commit, generated_at, html_name
+        )
+        path = os.path.join(out_dir, f"qc_summary_{run_id}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        written.append(path)
+    return written, commit
+
+
 # ─── Main ─────────────────────────────────────────────────────────────────────
 
 def parse_args():
@@ -1142,6 +1658,20 @@ def parse_args():
              "접합 검출** 근거에서 나온 내부 기준이다 — 다른 종·다른 분석에는 "
              "그대로 쓰면 안 된다. 적용하지 않으려면 'none' (coverage 는 값만 "
              "표시되고 판정은 N/A)."
+    )
+    parser.add_argument(
+        "--json-out", metavar="DIR",
+        help="LIMS 용 run 단위 JSON 을 이 디렉터리에 쓴다 "
+             "(qc_summary_<run_id>.json, run 하나당 파일 하나). "
+             "생략하면 HTML 만 만든다.",
+    )
+    parser.add_argument(
+        "--revision", type=int, default=1,
+        help="JSON 의 meta.revision. 같은 run 을 다시 만들면 1 올린다 (기본 1).",
+    )
+    parser.add_argument(
+        "--revision-note", default=None,
+        help="JSON 의 meta.revision_note. --revision 이 1보다 크면 적어야 한다.",
     )
     return parser.parse_args()
 
@@ -1212,6 +1742,16 @@ def main():
         f.write(html)
 
     print(f"\nReport saved: {output}")
+
+    if args.json_out:
+        if args.revision > 1 and not args.revision_note:
+            print("ERROR: --revision > 1 이면 --revision-note 가 필요하다 "
+                  "(요청서 §2: 재생성 이유를 적는다).", file=sys.stderr)
+            sys.exit(1)
+        written, commit = write_qc_summaries(all_metrics, args.json_out, args, output)
+        print(f"LIMS JSON ({len(written)}개, generator_commit={commit}):")
+        for path in written:
+            print(f"  {path}")
     print("\nOverall results:")
     for m in all_metrics:
         print(f"  [{m['run']}] {m['well']} ({m['sample']}) [{m['barcode']}]: {m['overall']}")
