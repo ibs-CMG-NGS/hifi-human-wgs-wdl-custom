@@ -1441,7 +1441,10 @@ def generator_commit():
         return None
     try:
         dirty = subprocess.run(
-            ["git", "-C", repo, "status", "--porcelain"],
+            # `--untracked-files=no`: 추적하지 않는 파일은 생성기 동작에
+            # 영향이 없다. 넣으면 저장소에 떠 있는 임시 파일 때문에 모든
+            # 생성물이 영구히 `-dirty` 가 된다.
+            ["git", "-C", repo, "status", "--porcelain", "--untracked-files=no"],
             capture_output=True, text=True, timeout=20, check=True,
         ).stdout.strip()
     except (subprocess.SubprocessError, OSError):
