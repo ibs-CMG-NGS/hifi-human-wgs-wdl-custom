@@ -647,7 +647,8 @@ def _as_number(raw):
     return int(value) if value.is_integer() else value
 
 
-def collect_well_metrics(run_dir, well, sample_override=None, genome_size_gb=0.0):
+def collect_well_metrics(run_dir, well, sample_override=None, genome_size_gb=0.0,
+                        override_verified=False):
     """Collect all QC metrics for one well.
 
     샘플명은 웰 metadata 의 `WellSample Name` 이 기본값이다.
@@ -679,6 +680,7 @@ def collect_well_metrics(run_dir, well, sample_override=None, genome_size_gb=0.0
     metrics["well_sample_name"] = meta_name
     metrics["name_override"] = None
     metrics["name_conflict"] = False
+    metrics["name_verified"] = False
     if sample_override:
         metrics["sample"] = sample_override
         metrics["name_source"] = "sample-map"
@@ -687,9 +689,23 @@ def collect_well_metrics(run_dir, well, sample_override=None, genome_size_gb=0.0
             # 전자를 경고로 올리면 후자가 묻힌다 — `ctrl-1` vs `Ctrl1` 16건이
             # `6238` vs `TG-6283` 1건을 덮어 버린다.
             same = normalize_sample_name(meta_name) == normalize_sample_name(sample_override)
+            # **등록 기관이 확인해 준 개명은 불일치가 아니다.**
+            # `normalize_sample_name` 은 표기 규칙 차이만 흡수한다 — 대소문자·
+            # 구분자·`tg` 접두어. 관례가 다른 이름은 흡수하지 못한다
+            # (`camk-cre` vs `CaMKII-Cre`: 정규화해도 camkcre != camkiicre).
+            # 그런 개명을 `different_sample` 로 내보내면, LIMS 가 "가장 강한
+            # 신호" 로 쓰는 값이 허위 경보가 되고 진짜 귀속 오류가 묻힌다.
+            # 그래서 승인된 개명은 `--sample-rename` 으로 **명시 선언**한다.
+            if override_verified:
+                same = True
             metrics["name_override"] = (meta_name, sample_override)
             metrics["name_conflict"] = not same
-            if same:
+            metrics["name_verified"] = override_verified
+            if override_verified:
+                print(f"  [INFO] {well}: 등록명으로 개명 (확인됨) — "
+                      f"metadata='{meta_name}' / 사용='{sample_override}'",
+                      file=sys.stderr)
+            elif same:
                 print(f"  [INFO] {well}: 표기만 다르다 — "
                       f"metadata='{meta_name}' / 사용='{sample_override}'",
                       file=sys.stderr)
@@ -1666,6 +1682,13 @@ def parse_args():
              "표시되고 판정은 N/A)."
     )
     parser.add_argument(
+        "--sample-rename", metavar="WELL=SAMPLE", nargs="+", default=[],
+        help="등록 기관이 확인해 준 개명. --sample-map 과 같이 이름을 덮어쓰지만 "
+             "**불일치로 보고하지 않는다**(sample_name_diff=notation). "
+             "표기 규칙이 아예 다른 등록명(camk-cre → CaMKII-Cre)에 쓴다. "
+             "확인되지 않은 덮어쓰기는 --sample-map 을 쓸 것.",
+    )
+    parser.add_argument(
         "--json-out", metavar="DIR",
         help="LIMS 용 run 단위 JSON 을 이 디렉터리에 쓴다 "
              "(qc_summary_<run_id>.json, run 하나당 파일 하나). "
@@ -1719,6 +1742,18 @@ def main():
         if "=" in item:
             well, name = item.split("=", 1)
             sample_map[well] = name
+    # 확인된 개명. 같은 웰이 둘 다에 있으면 모순이므로 거부한다.
+    verified = {}
+    for item in args.sample_rename:
+        if "=" in item:
+            well, name = item.split("=", 1)
+            verified[well] = name
+    both = set(sample_map) & set(verified)
+    if both:
+        print(f"ERROR: {sorted(both)} 이 --sample-map 과 --sample-rename 에 "
+              "동시에 있다 — 확인된 개명인지 아닌지가 모순이다.", file=sys.stderr)
+        sys.exit(1)
+    sample_map.update(verified)
 
     all_metrics = []
     for run_dir in run_dirs:
@@ -1733,7 +1768,8 @@ def main():
         for well in wells:
             print(f"  Processing {well} ...")
             m = collect_well_metrics(run_dir, well, sample_map.get(well),
-                                     args.genome_size)
+                                     args.genome_size,
+                                     override_verified=well in verified)
             if m:
                 print(f"    sample = '{m['sample']}'  ({m['name_source']})")
                 all_metrics.append(m)
