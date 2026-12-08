@@ -876,6 +876,15 @@ def build_summary_table(all_metrics, genome_size_gb):
 </div>"""
 
 
+def _name_diff_label(m):
+    """대조표의 '차이' 열. 확인된 개명은 표기 차이로도 불일치로도 적지 않는다."""
+    if m.get("name_verified"):
+        return "등록명 (확인됨)"
+    if m.get("name_conflict"):
+        return "<b>⚠️ 다른 샘플을 가리킴</b>"
+    return "표기 차이"
+
+
 def build_name_note(all_metrics):
     """샘플명의 출처를 리포트에 남긴다.
 
@@ -894,20 +903,36 @@ def build_name_note(all_metrics):
         f"<tr><td>{m['run']}</td><td>{m['well']}</td>"
         f"<td><code>{m['name_override'][0]}</code></td>"
         f"<td><b><code>{m['name_override'][1]}</code></b></td>"
-        f"<td>{'<b>⚠️ 다른 샘플을 가리킴</b>' if m.get('name_conflict') else '표기 차이'}</td></tr>"
+        f"<td>{_name_diff_label(m)}</td></tr>"
         for m in overrides
     )
+    verified = [m for m in overrides if m.get("name_verified")]
     border = "#dc3545" if conflicts else "#856404"
-    head = (f"<b>⚠️ 웰 metadata 와 <u>다른 샘플</u>을 가리키는 덮어쓰기가 "
-            f"{len(conflicts)}건 있습니다.</b>" if conflicts else
-            "<b>샘플명 덮어쓰기 기록</b> — 모두 표기 차이입니다 "
-            "(대소문자·구분자·<code>TG</code> 접두어).")
+    # 확인된 개명이 없는 리포트는 **문구를 바꾸지 않는다** — 이미 납품한
+    # HTML 을 재생성하면 바이트 단위로 같아야 LIMS 2단계(HTML 대조)가 선다.
+    if conflicts:
+        head = (f"<b>⚠️ 웰 metadata 와 <u>다른 샘플</u>을 가리키는 덮어쓰기가 "
+                f"{len(conflicts)}건 있습니다.</b>")
+    elif verified:
+        n_note = len(overrides) - len(verified)
+        head = (f"<b>샘플명 덮어쓰기 기록</b> — LIMS 등록명으로의 확인된 개명 "
+                f"{len(verified)}건" + (f", 표기 차이 {n_note}건" if n_note else "") + ".")
+    else:
+        head = ("<b>샘플명 덮어쓰기 기록</b> — 모두 표기 차이입니다 "
+                "(대소문자·구분자·<code>TG</code> 접두어).")
+    if not verified:
+        how = "<code>--sample-map</code> 으로 덮어썼습니다."
+    elif len(verified) == len(overrides):
+        how = "<code>--sample-rename</code>(LIMS 등록명)으로 덮어썼습니다."
+    else:
+        how = ("덮어썼습니다 — 확인된 개명은 <code>--sample-rename</code>(LIMS 등록명), "
+               "나머지는 <code>--sample-map</code>.")
     return f"""
 <div class="note" style="border-left:4px solid {border}">
   {head}
   샘플명의 기본 출처는 웰 metadata 의 <code>WellSample Name</code> 이고
   ({n_meta}웰이 그대로 사용), 아래 {len(overrides)}웰은
-  <code>--sample-map</code> 으로 덮어썼습니다.
+  {how}
   <table class="qc-table" style="margin-top:8px">
     <thead><tr><th>Run</th><th>Well</th><th>웰 metadata</th>
     <th>리포트에 사용한 이름</th><th>차이</th></tr></thead>

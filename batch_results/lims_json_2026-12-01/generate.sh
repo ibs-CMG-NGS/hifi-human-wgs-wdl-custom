@@ -39,5 +39,5 @@ $PY $S --run-dir $R/r84285_20260408_043522 --genome-size 2.7 \
 # (2026-12-02 LIMS 회신: camk-cre → CaMKII-Cre). 나머지 3웰은 등록명과
 # 일치하므로 웰 metadata 를 그대로 쓴다.
 $PY $S --run-dir /data_4tb/pacbio_rawdata/r84285_20261124_025446 --genome-size 2.7 \
-  --sample-map 1_B01=CaMKII-Cre \
+  --sample-rename 1_B01=CaMKII-Cre \
   --output "$OUT/QC_Report_rawdata_r84285_20261124.html" --json-out "$OUT" "${REV[@]}"
