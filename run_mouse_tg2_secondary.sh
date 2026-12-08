@@ -54,10 +54,17 @@ flock -n 9 || {
 echo "lock 획득: ${OUT_ROOT}/.run.lock (pid $$)"
 
 # 인자로 샘플을 주면 그것만 돈다. 안 주면 아래 목록을 쓴다.
-# 네 샘플 모두 well_inputs.py 로 metadata 에서 읽은 이름이다 (2026-11-26).
+# **LIMS 등록명**이다 (2026-12-02 LIMS 회신). 1_B01 만 웰 metadata 이름
+# (`camk-cre`)과 달라서 `well_inputs.py --sample-rename 1_B01=CaMKII-Cre` 로
+# CaMKII-Cre.inputs.json 을 만들었다. 나머지 셋은 metadata 이름이 곧 등록명이다.
+#
+# 2026-11-26~12-09 실행분은 `camk-cre` 로 돌았고 그 산출물(camk-cre_wgs/)은
+# 개명하지 않는다 — run metadata 이름으로 생성된 provenance 로 둔다.
+# camk-cre.inputs.json 은 그 실행을 재현하는 입력으로 남긴다.
+# 이 목록으로 다시 돌리면 CaMKII-Cre_wgs/ 에 등록명 파일이 새로 생긴다.
 SAMPLES=("$@")
 if [ ${#SAMPLES[@]} -eq 0 ]; then
-    SAMPLES=(pv-cre camk-cre aldh1l1-egfp hba-floxed)
+    SAMPLES=(pv-cre CaMKII-Cre aldh1l1-egfp hba-floxed)
 fi
 
 # miniwdl 이 미리 받아 둔 이미지를 쓰게 한다. 이게 없으면 첫 실행이 33개

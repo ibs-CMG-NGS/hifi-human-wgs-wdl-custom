@@ -33,6 +33,15 @@ def parse_args():
         nargs='+',
         help='Specific samples to include (default: all)'
     )
+    parser.add_argument(
+        '--sample-rename',
+        nargs='+',
+        default=[],
+        metavar='DIR=NAME',
+        help='리포트에 표시할 이름. DIR 은 batch-results 아래 디렉터리 이름이고 '
+             '데이터는 계속 그 디렉터리에서 읽는다. LIMS 등록명으로 납품할 때 쓴다 '
+             '(예: camk-cre_wgs=CaMKII-Cre).'
+    )
     return parser.parse_args()
 
 def get_sample_names(batch_results_dir):
@@ -336,12 +345,18 @@ def count_vcf_variants(vcf_file):
             pass
         return count
 
-def collect_sample_data(batch_results_dir, sample):
-    """샘플별 데이터 수집"""
+def collect_sample_data(batch_results_dir, sample, display_name=None):
+    """샘플별 데이터 수집
+
+    ``sample`` 은 디렉터리 이름(읽는 위치), ``display_name`` 은 리포트에 쓰는
+    이름이다. 둘을 나눠야 산출물 파일을 개명하지 않고도 등록명으로 납품할 수
+    있다 — 2차 산출물은 run metadata 이름으로 생성된 provenance 로 둔다.
+    """
     sample_dir = os.path.join(batch_results_dir, sample)
     
     data = {
-        'sample_name': sample,
+        'sample_name': display_name or sample,
+        'sample_dir': sample,
         'outputs': parse_outputs_json(sample_dir),
         'bam_stats': parse_bam_stats(sample_dir),
         'coverage': parse_mosdepth_summary(sample_dir),
@@ -1019,12 +1034,27 @@ def main():
         print("❌ No samples found!")
         return 1
     
+    # 표시 이름 (디렉터리는 그대로 읽는다)
+    rename = {}
+    for item in args.sample_rename:
+        if '=' not in item:
+            print(f"❌ --sample-rename 형식은 DIR=NAME: {item!r}")
+            return 1
+        key, name = item.split('=', 1)
+        rename[key] = name
+    unknown = sorted(set(rename) - set(samples))
+    if unknown:
+        # 오타로 개명이 조용히 빠지면 옛 이름이 납품된다
+        print(f"❌ --sample-rename 의 디렉터리가 샘플 목록에 없다: {', '.join(unknown)}")
+        return 1
+
     # 각 샘플 데이터 수집
     print("\n📊 Collecting sample data...")
     samples_data = []
     for sample in samples:
-        print(f"  - Processing {sample}...")
-        data = collect_sample_data(args.batch_results, sample)
+        shown = rename.get(sample, sample)
+        print(f"  - Processing {sample}" + (f"  → {shown}" if shown != sample else "") + "...")
+        data = collect_sample_data(args.batch_results, sample, shown)
         samples_data.append(data)
     
     # HTML 리포트 생성
