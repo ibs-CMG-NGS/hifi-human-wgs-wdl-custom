@@ -2,10 +2,10 @@
   "meta": {
     "schema_version": "1.0",
     "generator": "pacbio_rawdata_qc.py",
-    "generator_commit": "4ce8ac1",
-    "generated_at": "2026-12-02T07:37:39+09:00",
-    "revision": 2,
-    "revision_note": "run.run_description → run.description (schema 1.0 필드명 정정)",
+    "generator_commit": "adba97e",
+    "generated_at": "2026-12-09T07:10:42+09:00",
+    "revision": 3,
+    "revision_note": "sample_name camk-cre → CaMKII-Cre (LIMS 등록명, 2026-12-02 회신)",
     "spec_reference": "PacBio 103-604-700 Rev 01 (Revio v13.3), 15-20 kb row",
     "genome_size_gb": 2.7,
     "coverage_thresholds": {
@@ -246,10 +246,10 @@
     {
       "well": "1_B01",
       "barcode": "bc2002",
-      "sample_name": "camk-cre",
+      "sample_name": "CaMKII-Cre",
       "sample_name_metadata": "camk-cre",
-      "sample_name_source": "metadata",
-      "sample_name_diff": null,
+      "sample_name_source": "override",
+      "sample_name_diff": "notation",
       "bio_sample_name": "2026-11-kyg-02",
       "bio_sample_name_is_placeholder": false,
       "lims_import": null,

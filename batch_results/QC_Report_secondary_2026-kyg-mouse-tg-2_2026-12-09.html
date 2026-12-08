@@ -1,0 +1,782 @@
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HiFi WGS Pipeline QC Report</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            padding: 20px;
+            color: #333;
+        }
+        
+        .container {
+            max-width: 1600px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+            overflow: hidden;
+        }
+        
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 40px;
+            text-align: center;
+        }
+        
+        .header h1 {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+        }
+        
+        .header p {
+            font-size: 1.1em;
+            opacity: 0.9;
+        }
+        
+        .content {
+            padding: 40px;
+        }
+        
+        .section {
+            margin-bottom: 40px;
+        }
+        
+        .section-title {
+            font-size: 1.8em;
+            color: #667eea;
+            margin-bottom: 20px;
+            padding-bottom: 10px;
+            border-bottom: 3px solid #667eea;
+        }
+        
+        .summary-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+        
+        .summary-card {
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+            padding: 25px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            transition: transform 0.3s ease;
+        }
+        
+        .summary-card:hover {
+            transform: translateY(-5px);
+        }
+        
+        .summary-card h3 {
+            color: #667eea;
+            font-size: 0.9em;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+        }
+        
+        .summary-card .value {
+            font-size: 2em;
+            font-weight: bold;
+            color: #333;
+        }
+        
+        .summary-card .sub-value {
+            font-size: 0.9em;
+            color: #666;
+            margin-top: 5px;
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+            background: white;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        
+        th {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 15px;
+            text-align: left;
+            font-weight: 600;
+            position: sticky;
+            top: 0;
+        }
+        
+        td {
+            padding: 12px 15px;
+            border-bottom: 1px solid #eee;
+        }
+        
+        tr:hover {
+            background-color: #f8f9ff;
+        }
+        
+        .metric-good {
+            color: #10b981;
+            font-weight: bold;
+        }
+        
+        .metric-warning {
+            color: #f59e0b;
+            font-weight: bold;
+        }
+        
+        .metric-bad {
+            color: #ef4444;
+            font-weight: bold;
+        }
+        
+        .badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 0.85em;
+            font-weight: 600;
+        }
+        
+        .badge-success {
+            background: #d1fae5;
+            color: #065f46;
+        }
+        
+        .badge-warning {
+            background: #fef3c7;
+            color: #92400e;
+        }
+        
+        .badge-info {
+            background: #dbeafe;
+            color: #1e40af;
+        }
+        
+        .progress-bar {
+            height: 25px;
+            background: #e5e7eb;
+            border-radius: 12px;
+            overflow: hidden;
+            margin: 5px 0;
+        }
+        
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 0.85em;
+            font-weight: bold;
+            transition: width 0.3s ease;
+        }
+        
+        .footer {
+            background: #f9fafb;
+            padding: 20px;
+            text-align: center;
+            color: #666;
+            font-size: 0.9em;
+        }
+        
+        .sample-header {
+            background: #f0f4ff;
+            padding: 15px;
+            margin: 20px 0;
+            border-radius: 8px;
+            border-left: 4px solid #667eea;
+        }
+        
+        .sample-header h3 {
+            color: #667eea;
+            margin-bottom: 5px;
+        }
+        
+        .chart-container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            margin: 20px 0;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        
+        .chart-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 20px;
+            margin: 20px 0;
+        }
+        
+        canvas {
+            max-height: 400px;
+        }
+        
+        .stats-box {
+            background: #f8f9ff;
+            padding: 15px;
+            border-radius: 8px;
+            margin: 10px 0;
+        }
+        
+        .stats-box h4 {
+            color: #667eea;
+            margin-bottom: 10px;
+            font-size: 1.1em;
+        }
+        
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+        }
+        
+        .stat-item {
+            background: white;
+            padding: 12px;
+            border-radius: 6px;
+            border-left: 3px solid #667eea;
+        }
+        
+        .stat-label {
+            font-size: 0.85em;
+            color: #666;
+            margin-bottom: 5px;
+        }
+        
+        .stat-value {
+            font-size: 1.3em;
+            font-weight: bold;
+            color: #333;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🧬 HiFi WGS Pipeline QC Report</h1>
+            <p>Comprehensive Quality Control & Analysis Summary</p>
+            <p style="font-size: 0.9em; margin-top: 10px;">Generated: 2026-12-09 07:03:34</p>
+        </div>
+        
+        <div class="content">
+            <!-- 전체 요약 -->
+            <div class="section">
+                <h2 class="section-title">📊 Overall Summary</h2>
+                <div class="summary-grid">
+                    <div class="summary-card">
+                        <h3>Total Samples</h3>
+                        <div class="value">4</div>
+                        <div class="sub-value">Successfully analyzed</div>
+                    </div>
+                    <div class="summary-card">
+                        <h3>Average Coverage</h3>
+                        <div class="value">35.6×</div>
+                        <div class="sub-value">Genome-wide mean depth</div>
+                    </div>
+                    <div class="summary-card">
+                        <h3>Total Variants</h3>
+                        <div class="value">2,748,208</div>
+                        <div class="sub-value">Small variants (SNPs + Indels)</div>
+                    </div>
+                    <div class="summary-card">
+                        <h3>Structural Variants</h3>
+                        <div class="value">67,633</div>
+                        <div class="sub-value">SVs detected across samples</div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- 샘플 목록 -->
+            <div class="section">
+                <h2 class="section-title">📋 Sample List</h2>
+                <div class="summary-grid">
+
+                    <div class="summary-card">
+                        <h3>pv-cre</h3>
+                        <div class="sub-value">Completed: Unknown</div>
+                    </div>
+
+                    <div class="summary-card">
+                        <h3>CaMKII-Cre</h3>
+                        <div class="sub-value">Completed: Unknown</div>
+                    </div>
+
+                    <div class="summary-card">
+                        <h3>aldh1l1-egfp</h3>
+                        <div class="sub-value">Completed: Unknown</div>
+                    </div>
+
+                    <div class="summary-card">
+                        <h3>hba-floxed</h3>
+                        <div class="sub-value">Completed: Unknown</div>
+                    </div>
+
+                </div>
+            </div>
+            
+            <!-- 시각화 차트 -->
+            <div class="section">
+                <h2 class="section-title">📊 Visual Analytics</h2>
+                <div class="chart-grid">
+                    <div class="chart-container">
+                        <canvas id="coverageChart"></canvas>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="variantChart"></canvas>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Coverage 통계 -->
+            <div class="section">
+                <h2 class="section-title">📈 Coverage Statistics</h2>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Sample</th>
+                            <th>Mean Coverage</th>
+                            <th>Coverage Quality</th>
+                            <th>Aligned BAM Size</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+
+                        <tr>
+                            <td><strong>pv-cre</strong></td>
+                            <td class="metric-good">35.8×</td>
+                            <td><span class="badge badge-success">Excellent</span></td>
+                            <td>50.30 GB</td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>CaMKII-Cre</strong></td>
+                            <td class="metric-warning">28.1×</td>
+                            <td><span class="badge badge-warning">Good</span></td>
+                            <td>44.90 GB</td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>aldh1l1-egfp</strong></td>
+                            <td class="metric-good">34.7×</td>
+                            <td><span class="badge badge-success">Excellent</span></td>
+                            <td>55.19 GB</td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>hba-floxed</strong></td>
+                            <td class="metric-good">43.9×</td>
+                            <td><span class="badge badge-success">Excellent</span></td>
+                            <td>66.69 GB</td>
+                        </tr>
+
+                    </tbody>
+                </table>
+            </div>
+            
+            <!-- Variant Calling 결과 -->
+            <div class="section">
+                <h2 class="section-title">🧪 Variant Calling Results</h2>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Sample</th>
+                            <th>Small Variants</th>
+                            <th>Structural Variants</th>
+                            <th>Small VCF Size</th>
+                            <th>SV VCF Size</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+
+                        <tr>
+                            <td><strong>pv-cre</strong></td>
+                            <td class="metric-good">172,645</td>
+                            <td class="metric-info">10,442</td>
+                            <td>20.75 MB</td>
+                            <td>1.40 MB</td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>CaMKII-Cre</strong></td>
+                            <td class="metric-good">180,023</td>
+                            <td class="metric-info">10,233</td>
+                            <td>31.49 MB</td>
+                            <td>1.40 MB</td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>aldh1l1-egfp</strong></td>
+                            <td class="metric-good">181,825</td>
+                            <td class="metric-info">10,641</td>
+                            <td>22.08 MB</td>
+                            <td>1.56 MB</td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>hba-floxed</strong></td>
+                            <td class="metric-good">2,213,715</td>
+                            <td class="metric-info">36,317</td>
+                            <td>59.29 MB</td>
+                            <td>7.14 MB</td>
+                        </tr>
+
+                    </tbody>
+                </table>
+            </div>
+            
+            <!-- 상세 샘플 정보 -->
+            <div class="section">
+                <h2 class="section-title">🔍 Detailed Sample Information</h2>
+
+                <div class="sample-header">
+                    <h3>pv-cre</h3>
+                    <p>Completion time: Unknown</p>
+                </div>
+                
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Output Type</th>
+                            <th>File Path</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+
+                        <tr>
+                            <td><strong>Phased Small Variant VCF</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">pv-cre.GRCm39.small_variants.phased.vcf.gz</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Phased SV VCF</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">pv-cre.GRCm39.structural_variants.phased.vcf.gz</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Haplotagged BAM</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">pv-cre.GRCm39.haplotagged.bam</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>PharmCAT Report</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">N/A</td>
+                            <td><span class="badge badge-warning">⚠ Not Found</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Phasing Statistics</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">pv-cre.GRCm39.hiphase.stats.tsv</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Coverage Summary</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">pv-cre.GRCm39.mosdepth.summary.txt</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>BAM Statistics</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">pv-cre.GRCm39.bam_statistics.tsv.gz</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                    </tbody>
+                </table>
+
+                <div class="sample-header">
+                    <h3>CaMKII-Cre</h3>
+                    <p>Completion time: Unknown</p>
+                </div>
+                
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Output Type</th>
+                            <th>File Path</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+
+                        <tr>
+                            <td><strong>Phased Small Variant VCF</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">camk-cre.GRCm39.small_variants.phased.vcf.gz</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Phased SV VCF</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">camk-cre.GRCm39.structural_variants.phased.vcf.gz</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Haplotagged BAM</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">camk-cre.GRCm39.haplotagged.bam</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>PharmCAT Report</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">N/A</td>
+                            <td><span class="badge badge-warning">⚠ Not Found</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Phasing Statistics</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">camk-cre.GRCm39.hiphase.stats.tsv</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Coverage Summary</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">camk-cre.GRCm39.mosdepth.summary.txt</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>BAM Statistics</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">camk-cre.GRCm39.bam_statistics.tsv.gz</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                    </tbody>
+                </table>
+
+                <div class="sample-header">
+                    <h3>aldh1l1-egfp</h3>
+                    <p>Completion time: Unknown</p>
+                </div>
+                
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Output Type</th>
+                            <th>File Path</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+
+                        <tr>
+                            <td><strong>Phased Small Variant VCF</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">aldh1l1-egfp.GRCm39.small_variants.phased.vcf.gz</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Phased SV VCF</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">aldh1l1-egfp.GRCm39.structural_variants.phased.vcf.gz</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Haplotagged BAM</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">aldh1l1-egfp.GRCm39.haplotagged.bam</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>PharmCAT Report</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">N/A</td>
+                            <td><span class="badge badge-warning">⚠ Not Found</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Phasing Statistics</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">aldh1l1-egfp.GRCm39.hiphase.stats.tsv</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Coverage Summary</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">aldh1l1-egfp.GRCm39.mosdepth.summary.txt</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>BAM Statistics</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">aldh1l1-egfp.GRCm39.bam_statistics.tsv.gz</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                    </tbody>
+                </table>
+
+                <div class="sample-header">
+                    <h3>hba-floxed</h3>
+                    <p>Completion time: Unknown</p>
+                </div>
+                
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Output Type</th>
+                            <th>File Path</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+
+                        <tr>
+                            <td><strong>Phased Small Variant VCF</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">hba-floxed.GRCm39.small_variants.phased.vcf.gz</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Phased SV VCF</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">hba-floxed.GRCm39.structural_variants.phased.vcf.gz</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Haplotagged BAM</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">hba-floxed.GRCm39.haplotagged.bam</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>PharmCAT Report</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">N/A</td>
+                            <td><span class="badge badge-warning">⚠ Not Found</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Phasing Statistics</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">hba-floxed.GRCm39.hiphase.stats.tsv</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Coverage Summary</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">hba-floxed.GRCm39.mosdepth.summary.txt</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>BAM Statistics</strong></td>
+                            <td style="font-family: monospace; font-size: 0.9em;">hba-floxed.GRCm39.bam_statistics.tsv.gz</td>
+                            <td><span class="badge badge-success">✓ Available</span></td>
+                        </tr>
+
+                    </tbody>
+                </table>
+
+            </div>
+        </div>
+        
+        <div class="footer">
+            <p>Generated by HiFi WGS Pipeline QC Report Generator</p>
+            <p>Pipeline: PacBio HiFi-human-WGS-WDL v3.1.0</p>
+            <p>Report Date: 2026-12-09 07:03:34</p>
+        </div>
+    </div>
+    
+    <script>
+        // Coverage 차트 데이터 준비
+        const coverageData = {
+            labels: ["pv-cre", "CaMKII-Cre", "aldh1l1-egfp", "hba-floxed"],
+            datasets: [{
+                label: 'Mean Coverage (×)',
+                data: [35.79, 28.07, 34.72, 43.9],
+                backgroundColor: 'rgba(102, 126, 234, 0.6)',
+                borderColor: 'rgba(102, 126, 234, 1)',
+                borderWidth: 2
+            }]
+        };
+        
+        // Variant 차트 데이터 준비
+        const variantData = {
+            labels: ["pv-cre", "CaMKII-Cre", "aldh1l1-egfp", "hba-floxed"],
+            datasets: [
+                {
+                    label: 'Small Variants',
+                    data: [172645, 180023, 181825, 2213715],
+                    backgroundColor: 'rgba(16, 185, 129, 0.6)',
+                    borderColor: 'rgba(16, 185, 129, 1)',
+                    borderWidth: 2
+                },
+                {
+                    label: 'Structural Variants',
+                    data: [10442, 10233, 10641, 36317],
+                    backgroundColor: 'rgba(245, 158, 11, 0.6)',
+                    borderColor: 'rgba(245, 158, 11, 1)',
+                    borderWidth: 2
+                }
+            ]
+        };
+        
+        // Coverage 차트 생성
+        const coverageCtx = document.getElementById('coverageChart').getContext('2d');
+        new Chart(coverageCtx, {
+            type: 'bar',
+            data: coverageData,
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                plugins: {
+                    title: {
+                        display: true,
+                        text: 'Coverage Distribution Across Samples',
+                        font: { size: 16, weight: 'bold' }
+                    },
+                    legend: { display: true }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        title: { display: true, text: 'Coverage (×)' }
+                    }
+                }
+            }
+        });
+        
+        // Variant 차트 생성
+        const variantCtx = document.getElementById('variantChart').getContext('2d');
+        new Chart(variantCtx, {
+            type: 'bar',
+            data: variantData,
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                plugins: {
+                    title: {
+                        display: true,
+                        text: 'Variant Counts Across Samples',
+                        font: { size: 16, weight: 'bold' }
+                    },
+                    legend: { display: true, position: 'top' }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        title: { display: true, text: 'Number of Variants' }
+                    }
+                }
+            }
+        });
+    </script>
+</body>
+</html>
