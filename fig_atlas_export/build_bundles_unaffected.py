@@ -17,12 +17,12 @@ import yaml
 from scipy import stats
 
 ROOT = sys.argv[1]
-REPO = "/data_4tb/hifi-human-wgs-wdl-custom"
-TA = "/data_4tb/shared/wgs-tertiary-analysis/h2o2_analysis_results"
+REPO = "/data24/software/hifi-human-wgs-wdl-custom"
+TA = "/data24/analysis/wgs-tertiary-analysis/h2o2_analysis_results"
 TAC = f"{TA}/cohort"
-WORK = "/mnt/OIM_HDD2/base_mod_discovery_pilot_output/h2o2_per_sample/fig_atlas_work"
-FD = "/mnt/OIM_HDD2/base_mod_discovery_pilot_output/h2o2_per_sample/figure_data"
-RES = f"{REPO}/hifi-wdl-resources/GRCm39"
+WORK = "/data24/processed/base_mod/h2o2_per_sample/fig_atlas_work"
+FD = "/data24/processed/base_mod/h2o2_per_sample/figure_data"
+RES = "/data24/ref/wgs/hifi-wdl-resources/GRCm39"
 AUTOS = [f"chr{i}" for i in range(1, 20)]
 COND_DESC = {"A": "untreated", "B": "acute_H2O2", "C": "acute_H2O2_drug", "D": "chronic_H2O2_drug"}
 COMMIT = os.popen(f"git -C {REPO} rev-parse --short HEAD").read().strip()
@@ -178,7 +178,7 @@ gene_bundle(f"{TAC}/sv_burden_stats.csv", sv_ev, "sv_disrupting", "2c", "fig2-mu
 
 # ---------------- fig2d pathway burden (recomputed on autosomes) ----------------
 import json
-GS = json.load(open("/data_4tb/shared/wgs-tertiary-analysis/resources/genesets_curated.json"))
+GS = json.load(open("/data24/analysis/wgs-tertiary-analysis/resources/genesets_curated.json"))
 GS_GROUP = {"dna_repair_ber": "DNA repair", "dna_repair_core": "DNA repair", "dna_repair_dsb_nhej": "DNA repair",
             "dna_repair_mmr": "DNA repair", "dna_repair_dsb_hr": "DNA repair", "dna_repair_ner": "DNA repair",
             "dna_damage_checkpoint": "DNA repair", "apoptosis": "cell death", "intrinsic_apoptosis": "cell death",
@@ -224,10 +224,12 @@ d2 = d2[[c for c in ["gene_set", "gene_set_group", "variant_class", "n_genes", "
                      "estimate_pvalue", "pvalue", "fdr", "n_events_1", "n_events_0"]]]
 cnts = pd.DataFrame(counts_rows, columns=["gene_set", "variant_class", "sample_id", "n_events"])
 write_bundle("fig2-mutational-burden/fig2d_pathway_burden", {"data.csv": d2, "per_sample.csv": cnts}, {
-    "figure_id": "fig2d_pathway_burden", "panel": "2d", "plot_type": "effect_dots", "data_source":
+    "figure_id": "fig2d_pathway_burden", "panel": "2d", "plot_type": "effect_dots",
+    "plot_params": {"item_col": "gene_set"},  # effect_dots 의 item_col 기본값은 "item" — 이 표의 항목 열은 gene_set
+    "data_source":
     f"recomputed here (fig_atlas_export/build_bundles_unaffected.py@{COMMIT}) from wgs-tertiary-analysis event files",
     "source_files": ["TA/../small_variants/*.canonical_impacts.tsv", "TA/../structural_variants/*.annotated_sv.tsv",
-                     "/data_4tb/shared/wgs-tertiary-analysis/resources/genesets_curated.json"],
+                     "/data24/analysis/wgs-tertiary-analysis/resources/genesets_curated.json"],
     "definition": "Per sample, number of qualifying events (small: VEP HIGH/MODERATE, canonical; sv: svpack sv:cds/sv:utr, "
                   "|SVLEN| <= 1 Mb) in genes of each of 20 curated GO gene sets, autosomes only. "
                   "estimate = event rate ratio between the two conditions named in `comparison` (3 vs 3 samples), "
