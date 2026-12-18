@@ -33,7 +33,7 @@ set -o pipefail
 source /home/ygkim/program/anaconda3/etc/profile.d/conda.sh
 conda activate hifi-human-wgs
 
-WORK_DIR="/data_4tb/hifi-human-wgs-wdl-custom"
+WORK_DIR="/data24/software/hifi-human-wgs-wdl-custom"
 OUT_ROOT="/data24/processed/wgs/TG/secondary/2026-kyg-mouse-tg-2"
 
 # **중복 실행 방지.** 2026-11-26 에 이 스크립트를 두 번 띄워서 pv-cre 가 동시에

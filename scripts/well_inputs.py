@@ -35,7 +35,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 # 이 저장소의 고정 설정. 바꾸려면 여기서 바꾸고 커밋한다.
-REF_MAP = "/data_4tb/hifi-human-wgs-wdl-custom/GRCm39.ref_map.tsv"
+REF_MAP = "/data24/software/hifi-human-wgs-wdl-custom/GRCm39.ref_map.tsv"
 DEFAULTS = {
     "backend": "HPC",
     "preemptible": False,
